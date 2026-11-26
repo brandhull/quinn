@@ -84,19 +84,94 @@ export function parseQuery(raw, now = new Date()) {
   return { ...out, topic, terms: [...new Set(terms)] };
 }
 
-export function decorate(row) {
-  const text = row.Text || '';
-  const tokens = tokenize(text);
+// Baserow values come as strings, numbers, select objects or arrays of either.
+export function fieldText(v) {
+  if (v == null || v === false || v === true) return '';
+  if (Array.isArray(v)) return v.map(fieldText).filter(Boolean).join(', ');
+  if (typeof v === 'object') return fieldText(v.value ?? v.name);
+  return String(v).trim();
+}
+
+// A date without a time means that calendar day here, not midnight UTC (which is the day before in the US).
+export function parseDate(v) {
+  if (!v) return null;
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  const d = day ? new Date(+day[1], day[2] - 1, +day[3]) : new Date(v);
+  return isNaN(d) ? null : d;
+}
+
+// Also index the pieces of joined words, so "example" and "garden" both find "example-garden.com".
+function withParts(tokens) {
+  return tokens.flatMap((t) => (/[.-]/.test(t) ? [t, ...t.split(/[.-]+/).filter(Boolean)] : [t]));
+}
+
+// Turns a row into a searchable doc using its collection profile. Returns null for hidden or empty rows.
+export function decorate(row, profile, tableId) {
+  if (profile.hideIf && row[profile.hideIf]) return null;
+  const get = (f) => fieldText(row[f]);
+  const mainField = profile.main.find(get);
+  if (!mainField) return null;
+  const text = get(mainField);
+  const byline = (profile.byline || []).filter((f) => f !== mainField).map(get).filter(Boolean).join(' · ');
+  const extras = [
+    ...(profile.also || []).filter((f) => f !== mainField && get(f)).map(get),
+    ...(profile.labelled || []).filter(get).map((f) => `${f}: ${get(f)}`),
+  ];
+  const full = [text, byline, ...extras].filter(Boolean).join('\n');
+  const tags = [...full.matchAll(/(?:^|\s)#([\p{L}\p{N}_-]+)/gu)].map((m) => m[1]);
+  if (profile.tags) tags.push(...get(profile.tags).split(/[;,]/));
+  const date = profile.date ? parseDate(row[profile.date]) : null;
+  const stems = withParts(tokenize(full)).map(stem);
   return {
-    id: row.id,
+    id: `${tableId}:${row.id}`,
+    collections: [profile.label],
     text,
-    created: row.Created ? new Date(row.Created) : null,
-    source: row.Source?.value || '',
-    tags: [...text.matchAll(/(?:^|\s)#([\p{L}\p{N}_-]+)/gu)].map((m) => m[1].toLowerCase()),
-    lower: text.toLowerCase(),
-    stems: tokens.map(stem),
-    stemSet: new Set(tokens.map(stem)),
+    byline,
+    extras,
+    url: profile.url ? safeUrl(get(profile.url)) : '',
+    created: date,
+    source: profile.source ? get(profile.source) : '',
+    tags: [...new Set(tags.map((t) => t.trim().toLowerCase()).filter(Boolean))],
+    semantic: profile.semantic !== false,
+    full,
+    lower: full.toLowerCase(),
+    stemSet: new Set(stems),
   };
+}
+
+// Only ever link to web addresses; a bare domain gets https://.
+export function safeUrl(u) {
+  if (!u) return '';
+  if (/^https?:\/\//i.test(u)) return u;
+  return /^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(u) ? `https://${u}` : '';
+}
+
+const DUPLICATE_MIN = 40; // shorter texts can match by coincidence
+
+// The same quote saved in two collections is shown once, carrying both names and both sets of notes.
+export function dedupe(docs) {
+  const seen = new Map();
+  const out = [];
+  for (const d of docs) {
+    const key = d.semantic ? d.text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '') : '';
+    const first = key.length >= DUPLICATE_MIN ? seen.get(key) : null;
+    if (!first || d.collections.some((c) => first.collections.includes(c))) {
+      const copy = { ...d };
+      if (key.length >= DUPLICATE_MIN && !first) seen.set(key, copy);
+      out.push(copy);
+      continue;
+    }
+    first.collections = [...first.collections, ...d.collections];
+    first.extras = [...new Set([...first.extras, ...d.extras])];
+    first.byline = first.byline || d.byline;
+    first.url = first.url || d.url;
+    first.created = first.created || d.created;
+    first.tags = [...new Set([...first.tags, ...d.tags])];
+    first.full = `${first.full}\n${d.full}`;
+    first.lower = first.full.toLowerCase();
+    first.stemSet = new Set([...first.stemSet, ...d.stemSet]);
+  }
+  return out;
 }
 
 export function buildIndex(docs) {
@@ -114,35 +189,42 @@ export function passesFilters(d, p) {
   return true;
 }
 
-// Per-term match: exact stem > prefix > fuzzy. Returns {score, hit} for one doc.
-function termScore(term, d, index) {
+// Which words in the whole collection a query term can stand for, and what each is worth:
+// exact stem > prefix > fuzzy. Worked out once per search, not once per doc.
+function expandTerm(term, index) {
   const s = stem(term);
-  const idf = (stemKey) => Math.log(1 + (index.n - (index.df.get(stemKey) || 0) + 0.5) / ((index.df.get(stemKey) || 0) + 0.5));
-  if (d.stemSet.has(s)) return idf(s);
-  let best = 0;
-  for (const ds of d.stemSet) {
-    if (s.length >= 3 && ds.length > s.length && ds.startsWith(s)) best = Math.max(best, 0.6 * idf(ds));
+  const idf = (k) => Math.log(1 + (index.n - (index.df.get(k) || 0) + 0.5) / ((index.df.get(k) || 0) + 0.5));
+  const out = [];
+  for (const ds of index.df.keys()) {
+    if (ds === s) continue;
+    if (s.length >= 3 && ds.length > s.length && ds.startsWith(s)) out.push([ds, 0.6 * idf(ds)]);
     else if (s.length >= 5) {
       const max = s.length >= 8 ? 2 : 1;
-      if (editDistance(s, ds, max) <= max) best = Math.max(best, 0.5 * idf(ds));
+      if (editDistance(s, ds, max) <= max) out.push([ds, 0.5 * idf(ds)]);
     }
-    if (best && s.length < 5) break;
   }
-  return best;
+  return { exact: s, exactScore: idf(s), others: out.sort((a, b) => b[1] - a[1]) };
+}
+
+function termScore({ exact, exactScore, others }, d) {
+  if (d.stemSet.has(exact)) return exactScore;
+  const found = others.find(([word]) => d.stemSet.has(word));
+  return found ? found[1] : 0;
 }
 
 export function lexicalSearch(index, parsed) {
   const out = [];
+  const expanded = parsed.terms.map((t) => expandTerm(t, index));
   for (const d of index.docs) {
     if (!passesFilters(d, parsed)) continue;
-    if (!parsed.terms.length) { out.push({ doc: d, score: 0 }); continue; }
+    if (!expanded.length) { out.push({ doc: d, score: 0 }); continue; }
     let score = 0, hits = 0;
-    for (const t of parsed.terms) {
-      const sc = termScore(t, d, index);
+    for (const e of expanded) {
+      const sc = termScore(e, d);
       if (sc > 0) { score += sc; hits++; }
     }
     if (!hits) continue;
-    if (hits === parsed.terms.length && hits > 1) score *= 1.5;
+    if (hits === expanded.length && hits > 1) score *= 1.5;
     out.push({ doc: d, score });
   }
   return out.sort((a, b) => b.score - a.score);

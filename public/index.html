@@ -16,7 +16,6 @@
     <h1>Quinn</h1>
     <div id="setup-fields" class="hidden">
       <input id="token-input" type="password" placeholder="Baserow API token (read)" autocomplete="off" />
-      <input id="table-input" type="text" inputmode="numeric" placeholder="Table ID" autocomplete="off" />
       <input id="url-input" type="url" placeholder="https://api.baserow.io" autocomplete="off" />
     </div>
     <input id="pass-input" type="password" placeholder="Passphrase" autocomplete="current-password" />
@@ -30,8 +29,9 @@
   <div id="search-shell" class="search-shell">
     <h1 class="logo">Quinn</h1>
     <div class="search-row">
-      <input id="search-input" type="search" placeholder="Search your memories..." class="search-box" autocomplete="off" />
+      <input id="search-input" type="search" placeholder="Search..." class="search-box" autocomplete="off" />
     </div>
+    <div id="collections" class="chips collections"></div>
     <div class="controls">
       <div id="chips" class="chips"></div>
       <div class="mode" role="group" aria-label="Search mode">

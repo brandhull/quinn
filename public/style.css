@@ -36,15 +36,19 @@ body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sa
 .mode button:first-child { border-radius: 999px 0 0 999px; }
 .mode button:last-child { border-radius: 0 999px 999px 0; border-left: none; }
 .mode button.active { background: var(--fg); border-color: var(--fg); color: var(--bg); }
+.collections { justify-content: center; margin-top: 0.9rem; }
 .status { margin-top: 0.6rem; font-size: 0.75rem; color: var(--muted); min-height: 1.2em; }
 
 .results { max-width: 640px; margin: 1.25rem auto 0; }
 .card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 10px; padding: 0.8rem 0.9rem; margin-bottom: 0.6rem; text-align: left; }
-.card .text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+.card .text, .card .extra { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+.card .byline { margin-top: 0.35rem; font-size: 0.82rem; font-weight: 600; color: var(--muted); }
+.card .extra { margin-top: 0.4rem; font-size: 0.88rem; color: var(--muted); }
+.meta a { color: var(--accent); text-decoration: none; }
 .card.clamp { cursor: pointer; }
-.card.clamp:not(.open) .text { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.card.clamp:not(.open) .body { max-height: 9em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 65%, transparent); mask-image: linear-gradient(#000 65%, transparent); }
 .card mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1px; }
-.meta { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.55rem; font-size: 0.72rem; color: var(--muted); }
+.meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.55rem; font-size: 0.72rem; color: var(--muted); }
 .badge { border: 1px solid var(--border); border-radius: 999px; padding: 0.05rem 0.5rem; }
 .badge.related { border-style: dashed; }
 .date { margin-left: auto; }
